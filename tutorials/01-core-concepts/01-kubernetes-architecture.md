@@ -1,10 +1,10 @@
 # Kubernetes architecture
 
-[Back to the roadmap](../../README.md#phase-1-core-concepts)
+[Back to the roadmap](../../README.md#phase-1-core-concepts) | [PDF version](01-kubernetes-architecture.pdf)
 
 **By the end you can:** name the parts of a cluster, say what each one does and where it runs, and look at them with `kubectl`.
 
-Checked against the Kubernetes documentation on 30 December 2026. The command output comes from a three-node [kind](https://kind.sigs.k8s.io/) practice cluster running Kubernetes v1.37.
+Checked against the Kubernetes documentation on 30 December 2026. The command output comes from a three-node [kind](https://kind.sigs.k8s.io/) practice cluster running Kubernetes v1.37. The dark-background slides are from the Udemy course.
 
 ## The short version
 
@@ -15,37 +15,59 @@ Checked against the Kubernetes documentation on 30 December 2026. The command ou
 
 ## 1. Nodes and clusters
 
-A node can be a physical server, a virtual machine, or even a container acting as a machine, which is how kind works.
+### Node
 
-One node is a single point of failure: if it goes down, so does everything on it. A cluster with several nodes gives you two things:
+![A node with two applications running on it](images/01-node.png)
 
-- **Availability:** copies of your application on other nodes keep serving users.
+The large box is a **node**: a machine that runs your applications. It can be a physical server, a virtual machine, or even a container acting as a machine, which is how kind works.
+
+The two icons inside it are applications running in containers. The small wheel in the corner is the Kubernetes logo, showing that Kubernetes is installed on the machine.
+
+### When the only node fails
+
+![The same node shown in red because it has failed](images/01-node-failed.png)
+
+Red means the node has failed. Both applications were on it, so both are down. One node is a **single point of failure**.
+
+### Cluster
+
+![A cluster of three nodes with the middle one failed](images/01-cluster.png)
+
+The outer box is a **cluster**: a group of nodes managed together. The middle node has failed, but copies of the application on the other two are still running. Several nodes give you two things:
+
+- **Availability:** the other copies keep serving users.
 - **Capacity:** the work is shared between machines.
-
-```mermaid
-flowchart LR
-    U([Users]) --> A1
-    U --> A3
-    subgraph C[Cluster]
-        subgraph N1[Node 1]
-            A1[App copy 1]
-        end
-        subgraph N2[Node 2: failed]
-            A2[App copy 2]
-        end
-        subgraph N3[Node 3]
-            A3[App copy 3]
-        end
-    end
-    style N2 fill:#f8d7da,stroke:#b02a37,color:#58151c
-    style A2 fill:#f8d7da,stroke:#b02a37,color:#58151c
-```
 
 > **Watch out:** several nodes do not protect an application that has only one copy. If its node fails, there is an outage until a replacement starts. That is why you will use Deployments with more than one replica.
 
 ## 2. Control plane and worker nodes
 
-Someone has to remember which nodes belong to the cluster, watch their health, and replace work lost when a node fails. That is the job of the control plane.
+### Who manages the cluster?
+
+![A master with arrows to three worker nodes](images/01-control-plane-and-workers.png)
+
+Someone has to remember which nodes belong to the cluster, watch their health, and replace work lost when a node fails. That is the job of the **master**, now called the **control plane**.
+
+The dashed arrows show it managing the three worker nodes. It has no application icon because, in most clusters, ordinary applications are kept off control plane nodes.
+
+### The six components
+
+![Six components around a circle labelled Kube](images/01-components.png)
+
+Installing Kubernetes means installing these six parts. The slide shows them as equals, but they belong to two groups:
+
+- **Control plane:** API server, etcd, scheduler and controller.
+- **Every node:** kubelet and container runtime.
+
+### Where each component runs
+
+![Components on the master and on the worker node](images/01-master-vs-worker.png)
+
+The arrow between `kube-apiserver` and `kubelet` is the link between the two sides. The kubelet reports the health of its node and learns which Pods it should run.
+
+The Docker whale, `rkt` and CRI-O on the right are examples of container runtimes. Section 5 explains what has changed there.
+
+The next diagram adds what the slide leaves out: how the parts talk to each other.
 
 ```mermaid
 flowchart TB
@@ -76,7 +98,7 @@ All the arrows between components meet at the API server. The scheduler and the 
 | `kube-apiserver` | Front end of the cluster. Checks and handles every request from users, tools and other components | Reception desk |
 | `etcd` | Key-value store that holds all cluster data | The records room |
 | `kube-scheduler` | Finds Pods that have no node yet and picks a suitable node for each | The planner |
-| `kube-controller-manager` | Runs the controllers, which notice differences between the desired and actual state and act on them | The supervisors |
+| `kube-controller-manager` | Runs the controllers, which notice differences between the desired and actual state and act on them. See [section 3](#3-controllers-in-detail) | The supervisors |
 
 ### Node components
 
@@ -92,7 +114,100 @@ Three details that are easy to miss:
 - **etcd does not run on every node.** It runs on the control plane nodes or on separate machines. Production clusters usually have three or more etcd members, so that losing one does not lose the data.
 - **With several control plane nodes, only one scheduler and one controller manager are active at a time.** They elect a leader using Lease objects. The API servers can all serve requests together.
 
-## 3. What happens when you create a Pod
+## 3. Controllers in detail
+
+The course calls controllers the brain behind orchestration. They are the reason Kubernetes repairs itself.
+
+### What a controller does
+
+A **controller** is a loop that never stops. It looks after one kind of object and repeats three steps:
+
+```mermaid
+flowchart LR
+    O["Observe<br/>What is running now?"] --> D["Compare<br/>Is it what was asked for?"]
+    D -->|Yes| O
+    D -->|No| A["Act<br/>Ask the API server for a change"]
+    A --> O
+```
+
+A room thermostat works the same way. You set 22 degrees, which is the **desired state**. It measures the room, which is the **current state**, and turns the heating on or off to close the gap.
+
+In Kubernetes, the desired state is usually in an object's `spec`, and the current state is reported in its `status`.
+
+### Controller and controller manager
+
+These two names are easy to mix up:
+
+- A **controller** is one loop with one job, such as looking after nodes.
+- The **`kube-controller-manager`** is the single program that runs the built-in controllers together. This is the "controller" box on the slides.
+
+Clusters in a cloud often also have a `cloud-controller-manager`, which handles work such as creating the provider's load balancers. A practice cluster on your own computer does not need one.
+
+### The controllers worth knowing
+
+| Controller | What it watches | What it does |
+| --- | --- | --- |
+| Node | Nodes and their heartbeats | Marks a silent node as unhealthy, which leads to its Pods being evicted |
+| Deployment | Deployments | Creates and scales ReplicaSets, and performs rolling updates |
+| ReplicaSet | ReplicaSets and their Pods | Keeps the requested number of Pods in existence |
+| DaemonSet | DaemonSets and nodes | Keeps one Pod on each matching node, for example `kube-proxy` |
+| StatefulSet | StatefulSets and their Pods | Keeps Pods with stable names and storage |
+| Job | Jobs and their Pods | Runs Pods until a task is complete |
+| CronJob | CronJobs | Creates Jobs on a schedule |
+| EndpointSlice | Services and Pods | Keeps the list of Pod addresses behind each Service up to date |
+| ServiceAccount | Namespaces | Makes sure each namespace has a `default` ServiceAccount |
+
+You do not need to memorise this. Most of these objects have their own topic later in the roadmap.
+
+### Example: a Pod disappears
+
+You asked for three copies of an application, and one Pod is deleted:
+
+```mermaid
+sequenceDiagram
+    participant RS as ReplicaSet controller
+    participant API as kube-apiserver
+    participant S as kube-scheduler
+    participant K as kubelet
+    API->>RS: A Pod was deleted
+    Note over RS: Wanted 3, found 2
+    RS->>API: Create 1 Pod
+    API->>S: A new Pod has no node
+    S->>API: Use worker 2
+    API->>K: A Pod is assigned to you
+    K->>API: The Pod is Running
+    Note over RS: Wanted 3, found 3
+```
+
+The controller did not start a container, and it did not choose the node. It only asked the API server for a new Pod. The scheduler and the kubelet did the rest.
+
+### Controllers work in chains
+
+When you create a Deployment, two controllers share the work:
+
+```mermaid
+flowchart LR
+    Y[You] -->|create| D[Deployment]
+    D -->|Deployment controller creates| R[ReplicaSet]
+    R -->|ReplicaSet controller creates| P[Pods]
+```
+
+This is why deleting a Pod or a ReplicaSet that belongs to a Deployment does not remove the application. The controller above it creates it again. Delete the Deployment instead.
+
+### Example: a node fails
+
+1. The kubelet stops sending heartbeats.
+2. The node controller marks the node's `Ready` condition as `Unknown`, and `kubectl get nodes` shows `NotReady`.
+3. By default, the Pods on it are evicted after about five more minutes.
+4. If a Deployment or another controller owns those Pods, it creates replacements and the scheduler places them on healthy nodes.
+
+A Pod created directly with `kubectl run` has no controller, so **nothing recreates it on another node**.
+
+### If the controller manager stops
+
+Applications that are already running keep running, but the cluster stops repairing itself. A deleted Pod is not replaced, scaling a Deployment has no effect, and a failed node is not dealt with.
+
+## 4. What happens when you create a Pod
 
 A **Pod** is the smallest thing Kubernetes runs. It wraps one or more containers, and it has its own tutorial later in the roadmap.
 
@@ -117,16 +232,7 @@ sequenceDiagram
 
 `pod/web created` only means that the request was saved. The container may still fail to start, so always check with `kubectl get pods`.
 
-### And when a node fails?
-
-1. The kubelet stops sending heartbeats.
-2. The node controller marks the node's `Ready` condition as `Unknown`, and `kubectl get nodes` shows `NotReady`.
-3. By default, the Pods on it are evicted after about five more minutes.
-4. If a Deployment or another controller owns those Pods, it creates replacements and the scheduler places them on healthy nodes.
-
-A Pod created directly with `kubectl run` has no controller, so **nothing recreates it**.
-
-## 4. Course terms and today's terms
+## 5. Course terms and today's terms
 
 The lesson uses some older names. You will still meet them in articles and older clusters.
 
@@ -141,9 +247,13 @@ The lesson uses some older names. You will still meet them in articles and older
 
 Images built with Docker still work, because containerd and CRI-O run the same standard image format. The next topic, Docker vs containerd, covers this properly.
 
-## 5. Try it yourself
+## 6. Try it yourself
 
-`kubectl` is the command line tool for talking to the API server. You need a running cluster for this part.
+![The three kubectl commands from the lesson](images/01-kubectl.png)
+
+`kubectl` is the command line tool for talking to the API server. The slide shows three commands: run an application, show the cluster's address, and list its nodes. The first one now also needs `--image`.
+
+You need a running cluster for this part.
 
 **Check which cluster you are connected to.** Do this first every time, especially if your computer can also reach a work cluster.
 
@@ -212,15 +322,43 @@ kubectl get pod web -o wide
 kubectl describe pod web
 ```
 
-Look at the `Events` at the end of `describe`. You should see the story from section 3: scheduled, image pulled, container created and started.
+Look at the `Events` at the end of `describe`. You should see the story from section 4: scheduled, image pulled, container created and started.
 
-**Clean up.**
+**Clean up.** Nothing brings this Pod back, because no controller owns it.
 
 ```bash
 kubectl delete pod web
 ```
 
-## 6. Why this helps in the CKAD exam
+**Now watch a controller at work.** Create a Deployment with three copies:
+
+```bash
+kubectl create deployment web --image=nginx --replicas=3
+kubectl get deployment,replicaset,pods -l app=web
+```
+
+You should see the chain from section 3: one Deployment, one ReplicaSet and three Pods. Copy the name of one Pod and check who owns it. Look for the `Controlled By` line:
+
+```bash
+kubectl describe pod <pod-name>
+```
+
+Delete that Pod, then list the Pods again:
+
+```bash
+kubectl delete pod <pod-name>
+kubectl get pods -l app=web
+```
+
+There are three again, and one has a new name and a low `AGE`. The ReplicaSet controller replaced it.
+
+**Clean up.** Delete the Deployment, not the Pods.
+
+```bash
+kubectl delete deployment web
+```
+
+## 7. Why this helps in the CKAD exam
 
 The exam is about applications, not about building clusters. Knowing the architecture still tells you where to look when something is wrong:
 
@@ -232,7 +370,7 @@ The exam is about applications, not about building clusters. Knowing the archite
 | Pod shows `CrashLoopBackOff` | The application keeps exiting | `kubectl logs <name> --previous` |
 | Node is `NotReady` | The kubelet, the runtime or the network on that node | `kubectl describe node <name>` |
 
-## 7. Check yourself
+## 8. Check yourself
 
 Answer from memory before you open each one.
 
@@ -266,9 +404,22 @@ They keep running, because the kubelets look after them. New Pods stay `Pending`
 `--image` is required. `kubectl run hello-minikube --image=nginx` works, and creates a Pod.
 </details>
 
+<details>
+<summary>6. What is the difference between a controller and the controller manager?</summary>
+
+A controller is one loop that looks after one kind of object. The `kube-controller-manager` is the program that runs the built-in controllers together.
+</details>
+
+<details>
+<summary>7. You delete a Pod that belongs to a Deployment. Which controller replaces it, and which component starts the container?</summary>
+
+The ReplicaSet controller asks for a new Pod. After the scheduler picks a node, the kubelet there gets the container running through the container runtime.
+</details>
+
 ## Read more
 
 - [Cluster architecture](https://kubernetes.io/docs/concepts/architecture/)
+- [Controllers](https://kubernetes.io/docs/concepts/architecture/controller/)
 - [Nodes](https://kubernetes.io/docs/concepts/architecture/nodes/)
 - [Container runtimes](https://kubernetes.io/docs/setup/production-environment/container-runtimes/)
 - [`kubectl run` reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_run/)
