@@ -49,7 +49,7 @@ Effort is a rough guide to the size of each phase compared with the others. Fill
 
 **Goal:** create and inspect the basic objects quickly, using commands instead of writing YAML from scratch.
 
-- [ ] Kubernetes architecture
+- [ ] Kubernetes architecture ([tutorial](tutorials/01-core-concepts/01-kubernetes-architecture.md))
 - [ ] Docker vs containerd, and the Docker deprecation note
 - [ ] YAML basics
 - [ ] Pods: create with YAML, edit (demo, lab)
