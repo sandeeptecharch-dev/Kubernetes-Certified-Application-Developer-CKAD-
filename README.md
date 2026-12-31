@@ -54,7 +54,7 @@ Effort is a rough guide to the size of each phase compared with the others. Fill
 - [ ] YAML basics
 - [ ] Pods: create with YAML, edit (demo, lab)
 - [ ] Lab access and course setup
-- [ ] ReplicaSets (lab)
+- [ ] ReplicationController and ReplicaSets (lab) ([tutorial](tutorials/01-core-concepts/05-replicasets.md))
 - [ ] Deployments (lab)
 - [ ] Namespaces (lab)
 - [ ] Services and ClusterIP (lab)
